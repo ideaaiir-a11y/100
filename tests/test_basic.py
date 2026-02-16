@@ -10,6 +10,7 @@ from app.core.database import Base, get_db
 import uuid
 import asyncio
 import os
+import time
 
 # Setup async SQLite for testing
 DB_PATH_BASIC = "./test_api_basic.db"
@@ -22,17 +23,24 @@ async def override_get_db():
         yield session
 
 app.dependency_overrides[get_db] = override_get_db
-client = TestClient(app)
 
-@pytest.fixture(autouse=True, scope="module")
+@pytest.fixture(scope="module")
+def client():
+    with TestClient(app) as c:
+        yield c
+
+@pytest.fixture(autouse=True, scope="function")
 def setup_db():
     from sqlalchemy import create_engine
     if os.path.exists(DB_PATH_BASIC):
-        os.remove(DB_PATH_BASIC)
+        try:
+            os.remove(DB_PATH_BASIC)
+        except PermissionError:
+            pass
     sync_engine = create_engine(f"sqlite:///{DB_PATH_BASIC}")
     Base.metadata.create_all(bind=sync_engine)
+    sync_engine.dispose()
     yield
-    # Base.metadata.drop_all(bind=sync_engine)
 
 @pytest.mark.asyncio
 async def test_classify_interaction():
@@ -43,12 +51,12 @@ async def test_calculate_value():
     res = await calculate_value("text", "resp", "creative")
     assert res["net_value"] > 0
 
-def test_root():
+def test_root(client):
     response = client.get("/")
     assert response.status_code == 200
     assert "CREAI" in response.json()["message"]
 
-def test_full_flow():
+def test_full_flow(client):
     reg_resp = client.post("/api/v1/auth/register", json={"email": "jules@example.com", "username": "jules", "password": "securepassword"})
     assert reg_resp.status_code == 200
 
@@ -67,6 +75,6 @@ def test_full_flow():
     assert m_resp.status_code == 200
     assert m_resp.json()["title"] == "My Creative Masterpiece"
 
-def test_unauthenticated_interaction():
+def test_unauthenticated_interaction(client):
     resp = client.post("/api/v1/interactions/", json={"input_text": "test"})
     assert resp.status_code == 401
